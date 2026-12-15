@@ -241,13 +241,20 @@ def _cfg_raw_many(profile, keys):
 
 
 # Whole config.yaml sections (hooks, mcp_servers, the credential sections) as they are written in the file, not merged
-# with Hermes's defaults: what a profile declares is what another profile inherits. Read with Hermes's python (it has
-# yaml), else this one.
+# with Hermes's defaults: what a profile declares is what another profile inherits. Read with Hermes's python, else
+# this one, through the parser Hermes itself uses: its hermes_yaml (ruamel; Hermes 1.x ships no PyYAML), else PyYAML
+# (Hermes before hermes_yaml existed). argv[3] is Hermes's source tree ("" when unknown).
 _SECTION_READER = r"""
-import json, sys, yaml
+import json, sys
+if sys.argv[3]:
+    sys.path.insert(0, sys.argv[3])
+try:
+    from hermes_yaml import safe_load
+except ImportError:
+    from yaml import safe_load
 try:
     with open(sys.argv[1], encoding="utf-8") as fh:
-        data = yaml.safe_load(fh) or {}
+        data = safe_load(fh) or {}
 except FileNotFoundError:
     data = {}
 print(json.dumps({k: data.get(k) for k in json.loads(sys.argv[2])} if isinstance(data, dict) else {}, default=str))
@@ -267,10 +274,11 @@ def _sections(profile, keys):
             except ValueError:
                 out[k] = None
         return out
-    py = _hermes_python()[0] or sys.executable
-    r = subprocess.run([py, "-c", _SECTION_READER, os.path.join(resolve_profile_home(profile), "config.yaml"),
-                        json.dumps(keys)], capture_output=True, text=True, timeout=60, encoding="utf-8",
-                       errors="replace")
+    py, root = _hermes_python()
+    r = subprocess.run([py or sys.executable, "-c", _SECTION_READER,
+                        os.path.join(resolve_profile_home(profile), "config.yaml"), json.dumps(keys),
+                        root or crew_card.hermes_root()], capture_output=True, text=True, timeout=60,
+                       encoding="utf-8", errors="replace")
     try:
         return json.loads(r.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):

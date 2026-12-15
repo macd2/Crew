@@ -239,17 +239,21 @@ def _default_sources():
 
 def yaml_section(home, key):
     """A top-level section of <home>/config.yaml as written ({} when the file or the key is absent); None when there is
-    no yaml module to read it with (then whatever needs it checks it later, the installer reads with Hermes's python)."""
+    no yaml parser to read it with (then whatever needs it checks it later, the installer reads with Hermes's python).
+    The parser is the one Hermes uses: hermes_yaml (Hermes 1.x ships no PyYAML), else PyYAML."""
     try:
-        import yaml
+        from hermes_yaml import safe_load
     except ImportError:
-        return None
+        try:
+            from yaml import safe_load
+        except ImportError:
+            return None
     try:
         with open(os.path.join(home, "config.yaml"), encoding="utf-8") as fh:
-            data = yaml.safe_load(fh) or {}
+            data = safe_load(fh) or {}
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError, yaml.YAMLError):
+    except Exception:  # noqa: BLE001 - OSError or either parser's own YAMLError: unreadable, not empty
         return None
     return data.get(key) if isinstance(data, dict) else None
 
