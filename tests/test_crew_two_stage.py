@@ -29,7 +29,7 @@ def load_plugin():
     return mod
 
 
-class ReviewGuardTests(unittest.TestCase):
+class PluginBoardCase(unittest.TestCase):
     def setUp(self):
         self._env = dict(os.environ)
         self.home = tempfile.mkdtemp(prefix="crew-two-stage-test-")
@@ -58,6 +58,8 @@ class ReviewGuardTests(unittest.TestCase):
         conn.commit()
         conn.close()
 
+
+class ReviewGuardTests(PluginBoardCase):
     def test_a_proof_card_refuses_the_review_and_names_the_two_steps_that_finish_it(self):
         self.card("Verify: proof\n")
         res = self.plug._review_guard("kanban_request_review", {"summary": "done"})
@@ -94,6 +96,56 @@ class ReviewGuardTests(unittest.TestCase):
         self.card("Verify: proof\n")
         res = self.plug.crew_tool_guard(tool_name="kanban_request_review", args={"summary": "x"})
         self.assertEqual("block", res["action"])
+
+
+class LockedBoardTests(PluginBoardCase):
+    """A board another process holds locked is "could not read the card", never "not a crew card": the rules that decide
+    on the card refuse the call, and nothing that was not read is remembered as an answer."""
+
+    def setUp(self):
+        super().setUp()
+        conn = sqlite3.connect(os.environ["HERMES_KANBAN_DB"])
+        conn.executescript("create table task_events (id integer primary key, task_id text, kind text, payload text, "
+                           "created_at real);")
+        conn.close()
+        self.card("Verify: proof\n")
+        real = sqlite3.connect
+        p = mock.patch.object(sqlite3, "connect", lambda *a, **k: real(*a, **dict(k, timeout=0.05)))   # no 10 s wait
+        p.start()
+        self.addCleanup(p.stop)
+        self.holder = real(os.environ["HERMES_KANBAN_DB"], isolation_level=None)
+        self.addCleanup(self.holder.close)
+
+    def lock(self):
+        self.holder.execute("begin exclusive")
+
+    def test_an_unproven_card_cannot_be_closed_while_the_board_is_locked(self):
+        self.lock()
+        res = self.plug.crew_tool_guard("kanban_complete", {"task_id": "t_w"})
+        self.assertEqual((res or {}).get("action"), "block", res)
+        self.assertIn("locked", res["message"])
+
+    def test_a_review_request_is_refused_while_the_board_is_locked(self):
+        self.lock()
+        res = self.plug.crew_tool_guard("kanban_request_review", {"task_id": "t_w"})
+        self.assertEqual((res or {}).get("action"), "block", res)
+
+    def test_a_budget_that_could_not_be_read_is_read_again(self):
+        self.lock()
+        self.assertIsNone(self.plug._card_budget("t_w"))
+        self.assertFalse(self.plug._close_ok("t_w")[0])
+        self.holder.execute("rollback")
+        self.assertEqual(self.plug._card_budget("t_w"), 200000)
+
+    def test_the_close_rules_readers_raise_on_a_locked_board_and_answer_on_a_board_without_events(self):
+        self.lock()
+        for read in (crew_card.claimed_at, crew_card.snapshot_events):
+            with self.assertRaises(sqlite3.OperationalError):
+                read("t_w")
+        self.holder.execute("rollback")
+        self.holder.execute("drop table task_events")
+        self.assertIsNone(crew_card.claimed_at("t_w"))
+        self.assertEqual(crew_card.snapshot_events("t_w"), [])
 
 
 class RepinTests(unittest.TestCase):

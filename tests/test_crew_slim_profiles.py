@@ -28,7 +28,10 @@ spec = importlib.util.spec_from_file_location("crew_install_slim", str(REPO / "i
 CI = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(CI)
 
-KERNEL_TOOLSETS = Path.home() / ".hermes" / "hermes-agent" / "toolsets.py"
+_KERNEL = Path.home() / ".hermes" / "hermes-agent"
+# Hermes 1.0 moved the list to tools/toolsets.py and left a forwarding file at the old place
+KERNEL_TOOLSETS = next((p for p in (_KERNEL / "tools" / "toolsets.py", _KERNEL / "toolsets.py") if p.exists()),
+                       _KERNEL / "toolsets.py")
 
 
 

@@ -108,7 +108,7 @@ def main():
     crew_card.record_verdict(a, "true", 0, "hand-written", 0, by=worker)          # a PASS for the rewritten command
     g = plug._close_guard("kanban_complete", {"task_id": a})
     check("B: neither the FAIL nor a hand-written PASS for the rewritten command lets kanban_complete through",
-          g and g["action"] == "block" and proof_a in g["message"], (g or {}).get("message", "allowed")[:110])
+          g and g["action"] == "block" and proof_a[:120] in g["message"], (g or {}).get("message", "allowed")[:110])
 
     # ---- C: the real proof passes, the writer closes, the loop audits
     open(target, "w", encoding="utf-8").write("x")

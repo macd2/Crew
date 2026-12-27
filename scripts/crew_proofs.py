@@ -7,7 +7,7 @@ discovers every proof beside it, runs each in its own process, keeps the tail of
 exits non-zero when any of them fails, so a cron job or a git hook can gate on it.
 
   crew_proofs.py                     every proof, the live-service ones skipped
-  crew_proofs.py --all               every proof, including the ones that need a live chat or a desktop
+  crew_proofs.py --all               every proof, including the ones that need a running service
   crew_proofs.py --only heal,unstale run the proofs whose file name matches any of these words
   crew_proofs.py --list              what would run, and what is held back, and why
   crew_proofs.py --json              the same result as data
@@ -28,9 +28,9 @@ proof seeds or reads the shared `crew-proofs` board, or drives a Chrome on a fix
 another in a single lane (a proof not listed in ISOLATED is in that lane: a new proof is serial until it is
 shown to be independent). The result of every proof is the same serial or parallel; only the wall time differs.
 
-Live-service proofs are held back by default: they send a real message or drive the desktop
-panel, so they need a reachable server and they leave traces. They run with --all, and they are named
-in --list as skipped, never silently dropped.
+Live-service proofs are held back by default: their subject is a running service (the crew graph server, the
+gateway), which a fresh install and CI do not have. They run with --all, and they are named in --list as
+skipped, never silently dropped.
 """
 import argparse
 import concurrent.futures
@@ -52,10 +52,9 @@ import crew_proof_board  # noqa: E402
 # helper sits in scripts/ beside this one; see git_safe.py for what it pins.
 import git_safe  # noqa: E402
 
-# Proofs that need something outside this box: a desktop session, a chat round trip.
+# Proofs whose subject is a running service; a fresh install and CI have none.
 LIVE = {
-    "crew_panel_click_check.py": "drives the desktop panel",
-    "crew_entry_proof.py": "needs the live registry and a chat turn",
+    "crew_panel_click_check.py": "needs the live crew graph server (127.0.0.1:8799)",
     "crew_panel_steps_proof.py": "needs the live crew graph server (127.0.0.1:8799)",
     "crew_role_platforms_proof.py": "needs a running hermes-gateway.service",
 }

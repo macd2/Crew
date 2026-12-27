@@ -91,6 +91,12 @@ def _hermes():
         if src and os.path.isdir(src) and src not in sys.path:
             sys.path.append(src)
     _venv_deps()
+    try:  # Hermes 1.0 moved the tools.approval* modules; its own finder keeps the old names importing
+        from hermes_agent.compat import install as keep_old_names
+    except ImportError:  # an older Hermes: the names are still where they were
+        pass
+    else:
+        keep_old_names()
     import tools.approval_detection  # noqa: F401
 
 

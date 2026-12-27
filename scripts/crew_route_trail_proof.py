@@ -119,7 +119,8 @@ def render(base, cdp, graph):
     proc = subprocess.Popen([CHROME, "--headless=new", "--password-store=basic", "--disable-gpu", "--no-sandbox",
                              "--remote-debugging-port=%d" % cdp, "--user-data-dir=" + profile,
                              "--window-size=1600,1000", url],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                            env=crew_proof_board.chrome_env(profile))
     try:
         target = wait_target(cdp, "/card/")
         if not check("the card page loads in a browser", bool(target)):

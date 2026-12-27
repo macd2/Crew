@@ -1710,6 +1710,13 @@ SNAPSHOT_KINDS = ("origin", "proof_confirm", "proof_script_hash")
 OWNER_BY = "owner"    # a proof_confirm written by the owner's /crew-proof answer: the only consent the snapshot trusts
 
 
+def _board_has_no_events(exc):
+    """Is this sqlite error a board without the table (nothing recorded), not a board that could not be read? The close
+    rule's readers raise on the second: a locked board is no answer, and the coordinator would record "no PASS line" as
+    the owner's override. The guards refuse the call on an error; the coordinator handles the card again next pass."""
+    return "no such table" in str(exc)
+
+
 def snapshot_events(card_id, db=None):
     """The card's snapshot events, oldest first, as (kind, payload) pairs: the `origin` written when it opened and any
     `proof_confirm` added since (the owner's /crew-proof answer, or the plan's own close-out card). A separate kind,
@@ -1726,8 +1733,10 @@ def snapshot_events(card_id, db=None):
                                 % marks, (card_id,) + SNAPSHOT_KINDS).fetchall()
         finally:
             conn.close()
-    except Exception:
-        return []
+    except sqlite3.Error as exc:
+        if _board_has_no_events(exc):
+            return []
+        raise
     out = []
     for kind, payload in rows:
         try:
@@ -1938,8 +1947,10 @@ def claimed_at(card_id, before_event_id=None):
             row = conn.execute(sql, args).fetchone()
         finally:
             conn.close()
-    except Exception:
-        return None
+    except sqlite3.Error as exc:
+        if _board_has_no_events(exc):
+            return None
+        raise
     return row[0] if row and row[0] is not None else None
 
 

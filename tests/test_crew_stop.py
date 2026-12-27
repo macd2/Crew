@@ -19,7 +19,8 @@ _TMPDIR = tempfile.mkdtemp(prefix="crew-stop-test-")
 SAFE_DB = os.path.join(_TMPDIR, "not-the-live-board.db")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import module_env  # noqa: E402  - import-time env pins, undone when the module ends (issue #15)
-module_env.pin(globals(), KANBAN_DB=SAFE_DB)
+# HERMES_HOME too: a pinned board that does not exist falls through to the home's own board, the live one
+module_env.pin(globals(), HERMES_HOME=_TMPDIR, KANBAN_DB=SAFE_DB)
 
 import crew_stop  # noqa: E402
 

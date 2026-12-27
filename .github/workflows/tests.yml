@@ -89,7 +89,7 @@ jobs:
   # The plugin's own proofs, on a fresh install of this tree into a throwaway HOME, one after another. 0.11.0 went
   # public with crew_option_commands_proof.py still listing six options after /crew-lineup was added: every install
   # failed that proof, and no job here ran one (pytest only). Any FAIL fails the build. Live-service proofs are
-  # held back by crew_proofs.py itself (they need a chat server or a desktop).
+  # held back by crew_proofs.py itself (they need a running crew graph server or gateway).
   proofs:
     runs-on: ubuntu-latest
     timeout-minutes: 60

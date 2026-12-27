@@ -133,16 +133,18 @@ def _tasks_db():
 
 
 def _card_body(task_id):
+    """The card's body, "" when there is no such card. A board that cannot be read (another process holds it locked)
+    raises sqlite3.Error: the close and review rules decide on the body, and "could not read it" must never pass for
+    "not a crew card", which lets the call through."""
     db = _tasks_db()
     if not db or not task_id:
         return ""
+    conn = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=10)
     try:
-        conn = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
         row = conn.execute("select body from tasks where id = ?", (task_id,)).fetchone()
+    finally:
         conn.close()
-        return (row or [""])[0] or ""
-    except Exception:
-        return ""
+    return (row or [""])[0] or ""
 
 
 WRITER_ROLES = ("worker", "content")                              # the shipped crew: only a fallback
@@ -720,7 +722,11 @@ def _budget_file(card):
 
 def _card_budget(card):
     if card not in _BUDGET_CACHE:
-        m = re.search(r"^\s*Budget:\s*([0-9]+)", _card_body(card), re.M | re.I)
+        try:
+            body = _card_body(card)
+        except sqlite3.Error:
+            return None     # not remembered: the next call reads it again
+        m = re.search(r"^\s*Budget:\s*([0-9]+)", body, re.M | re.I)
         _BUDGET_CACHE[card] = int(m.group(1)) if m else None
     return _BUDGET_CACHE[card]
 
@@ -811,8 +817,10 @@ def _close_ok(card):
     tool = _card_tool()
     if tool is None:
         return True, "crew_card.py not found"
-    body = _card_body(card)
-    return tool.close_check(card, body, tool.claimed_at(card))
+    try:
+        return tool.close_check(card, _card_body(card), tool.claimed_at(card))
+    except sqlite3.Error as exc:
+        return False, "the board could not be read (%s)" % exc
 
 
 def _verdict_fails(card):

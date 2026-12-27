@@ -69,6 +69,18 @@ class ProofHermesPathTests(unittest.TestCase):
                         offenders.append("%s:%d" % (name, n))
         self.assertEqual(offenders, [], "use crew_proof_board.find_chrome()")
 
+    def test_every_chrome_start_gets_its_scratch_folder_as_tmpdir(self):
+        """Chrome puts its socket under TMPDIR, not under --user-data-dir: a proof that made a short chrome_scratch but
+        started Chrome with the caller's long TMPDIR failed with "the page never loaded" (2026-12-27, four proofs)."""
+        offenders = []
+        for path in sorted(glob.glob(os.path.join(SCRIPTS, "crew_*.py"))):
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            made = len(re.findall(r"(?<!def )chrome_scratch\(", text))
+            if made > len(re.findall(r"env=(?:crew_proof_board\.)?chrome_env\(", text)):
+                offenders.append(os.path.basename(path))
+        self.assertEqual(offenders, [], "start Chrome with env=crew_proof_board.chrome_env(<its chrome_scratch folder>)")
+
 
 if __name__ == "__main__":
     unittest.main()

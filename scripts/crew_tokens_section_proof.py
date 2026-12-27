@@ -312,7 +312,7 @@ def check_pages(args, board, host, states):
          "--remote-debugging-port=%d" % PORT, "--user-data-dir=" + profile,
          "--window-size=1400,900", url],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        start_new_session=True)
+        start_new_session=True, env=crew_proof_board.chrome_env(profile))
     failures = []
     covered = 0
     try:

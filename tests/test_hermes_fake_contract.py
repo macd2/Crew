@@ -7,7 +7,7 @@ models what the code already handles can never find the case the code forgot. Tw
   2. when a real `hermes` is on PATH, the captured shapes still match it (drift detector; skipped otherwise).
 A new value shape the installer reads or writes = a new row in the fixture, captured with --refresh.
 """
-import json, os, shutil, subprocess, sys, tempfile, unittest
+import contextlib, json, os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -22,13 +22,22 @@ def _shapes():
     return json.loads(FIXTURE.read_text())["shapes"]
 
 
-def _real(literal, hermes):
-    """What a real Hermes prints for `config get` after `config set` of this literal, in a throwaway HERMES_HOME."""
+@contextlib.contextmanager
+def _real_home():
+    """One throwaway HERMES_HOME for all shapes (Hermes sets a new home up on its first start, about a minute). Lazy
+    installs are off in its config: Hermes 1.x otherwise starts a detached installer for its default plugins that writes
+    on after the command returned, and deleting the home under it failed with "Directory not empty: 'cache'"."""
     with tempfile.TemporaryDirectory() as home:
-        env = dict(os.environ, HERMES_HOME=home)
-        # 180 s: a real `hermes` cold start took 46-50 s per set+get pair on a loaded box and once passed 60 s.
-        subprocess.run([hermes, "config", "set", "contract.k", literal], env=env, capture_output=True, text=True, timeout=180)
-        p = subprocess.run([hermes, "config", "get", "contract.k"], env=env, capture_output=True, text=True, timeout=180)
+        Path(home, "config.yaml").write_text("security:\n  allow_lazy_installs: false\n", encoding="utf-8")
+        yield home
+
+
+def _real(literal, hermes, home):
+    """What a real Hermes prints for `config get` after `config set` of this literal, in this HERMES_HOME."""
+    env = dict(os.environ, HERMES_HOME=home)
+    # 600 s: the first start sets the home up, 60 s on a quiet box and 120 s on a loaded one (2026-12-27).
+    subprocess.run([hermes, "config", "set", "contract.k", literal], env=env, capture_output=True, text=True, timeout=600)
+    p = subprocess.run([hermes, "config", "get", "contract.k"], env=env, capture_output=True, text=True, timeout=600)
     out = "".join(l + "\n" for l in p.stdout.splitlines() if "Bitwarden" not in l)
     return p.returncode, out
 
@@ -51,11 +60,12 @@ class FakeMatchesRealHermes(unittest.TestCase):
         # (`  - a` on one, `- a` on upstream main, 2026-11-14 CI), and the installer reads both the same. A real
         # change of shape (a list printed as JSON, a mapping flattened) still reads differently and fails here.
         hermes = shutil.which("hermes")
-        for s in _shapes():
-            with self.subTest(shape=s["name"]):
-                rc, out = _real(s["set"], hermes)
-                self.assertEqual(s["rc"], rc)
-                self.assertEqual(install._parse_get(s["stdout"]), install._parse_get(out), out)
+        with _real_home() as home:
+            for s in _shapes():
+                with self.subTest(shape=s["name"]):
+                    rc, out = _real(s["set"], hermes, home)
+                    self.assertEqual(s["rc"], rc)
+                    self.assertEqual(install._parse_get(s["stdout"]), install._parse_get(out), out)
 
     def test_block_list_indent_reads_the_same(self):
         for flush, indented in (("- a\n- b\n", "  - a\n  - b\n"),
@@ -68,8 +78,9 @@ class FakeMatchesRealHermes(unittest.TestCase):
 if __name__ == "__main__":
     if "--refresh" in sys.argv:
         data = json.loads(FIXTURE.read_text())
-        for s in data["shapes"]:
-            s["rc"], s["stdout"] = _real(s["set"], shutil.which("hermes"))
+        with _real_home() as home:
+            for s in data["shapes"]:
+                s["rc"], s["stdout"] = _real(s["set"], shutil.which("hermes"), home)
         FIXTURE.write_text(json.dumps(data, indent=2) + "\n")
         print("refreshed", FIXTURE)
     else:

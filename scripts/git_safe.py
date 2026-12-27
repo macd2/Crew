@@ -77,6 +77,11 @@ def _hermes():
         try:
             import hermes_cli._subprocess_compat as mod  # noqa: WPS433 - optional, by design
             _HERMES = mod
+            # An editable Hermes install exposes its packages but not its top-level modules (hermes_yaml), which the
+            # guard imports when it runs: without its source root on the path every git call would be refused.
+            root = os.path.dirname(os.path.dirname(os.path.abspath(mod.__file__)))
+            if root not in sys.path:
+                sys.path.append(root)
         except Exception:  # noqa: BLE001 - any import failure means "use the vendored copy"
             _HERMES = False
     return _HERMES or None

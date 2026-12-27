@@ -23,6 +23,7 @@ import crew_proof_board  # noqa: E402
 
 CHROME = crew_proof_board.find_chrome()
 PORT = 9333
+NODE = "#nodes .node, .nodes .node"
 
 
 def http_json(path):
@@ -71,6 +72,19 @@ def rect(ws, selector):
                 left: r.x, top: r.y};
       })()
     """ % json.dumps(selector))
+
+
+def settled_rect(ws, selector, secs=5):
+    """`rect` once it stops moving: opening or closing the docked panel resizes the stage and the graph re-fits, so a
+    point measured before that is empty canvas after it (seen 2026-12-27: the node had moved 210 px)."""
+    end, last = time.time() + secs, None
+    while time.time() < end:
+        now = rect(ws, selector)
+        if now and now == last:
+            return now
+        last = now
+        time.sleep(0.15)
+    return last
 
 
 _CID = [1]
@@ -124,12 +138,11 @@ def main():
 
     url = "http://%s/card/%s" % (args.host, args.card)
     profile = crew_proof_board.chrome_scratch("crew-click-")
-    chrome_env = dict(os.environ, TMPDIR=profile, XDG_CACHE_HOME=os.path.join(profile, "cache"))
     proc = subprocess.Popen(
         [CHROME, "--headless=new", "--password-store=basic", "--disable-gpu", "--no-sandbox",
          "--remote-debugging-port=%d" % PORT, "--user-data-dir=" + profile,
          "--window-size=1400,760", url],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=chrome_env)
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=crew_proof_board.chrome_env(profile))
 
     checks = []
     ws = None
@@ -150,7 +163,7 @@ def main():
 
         checks.append(("panel starts closed", panel_open(ws) is False))
 
-        node = rect(ws, "#nodes .node, .nodes .node")
+        node = settled_rect(ws, NODE)
         if not node:
             checks.append(("the page exposes a node and a stage", False))
         else:
@@ -158,7 +171,7 @@ def main():
             checks.append(("node click opens the panel", wait_panel(ws, True)))
 
             # the stage re-flows when the docked panel opens, so the empty point is measured now
-            stage = rect(ws, "#stage, .stage")
+            stage = settled_rect(ws, "#stage, .stage")
             if not stage:
                 checks.append(("the page exposes a stage to click", False))
             else:
@@ -167,14 +180,16 @@ def main():
                 click_at(ws, sx, sy)
                 checks.append(("canvas click closes it", wait_panel(ws, False)))
 
+                node = settled_rect(ws, NODE) or node
                 click_at(ws, node["x"], node["y"])
                 opened = wait_panel(ws, True)
                 esc(ws)
                 checks.append(("esc closes it too", opened and wait_panel(ws, False)))
 
+                node = settled_rect(ws, NODE) or node
                 click_at(ws, node["x"], node["y"])
                 opened = wait_panel(ws, True)
-                stage = rect(ws, "#stage, .stage") or stage
+                stage = settled_rect(ws, "#stage, .stage") or stage
                 sx = stage["left"] + stage["w"] * 0.12
                 sy = stage["top"] + stage["h"] * 0.88
                 # a drag across the stage, then a plain click: the drag must not leave the stage deaf

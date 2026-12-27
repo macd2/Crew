@@ -300,12 +300,11 @@ def main():
         check("the lines slide in", "@keyframes stepIn" in app)
         check("the line area is capped at six lines high", "max-height:93px" in app)
         check("a running edge has a dashed flow line", "flowdash" in app)
-        env = dict(os.environ, XDG_CACHE_HOME=os.path.join(profile_dir, "cache"), TMPDIR=profile_dir)
         proc = subprocess.Popen([CHROME, "--headless=new", "--password-store=basic", "--disable-gpu", "--no-sandbox",
                                  "--remote-debugging-port=%d" % PORT, "--window-size=1400,900",
                                  "--user-data-dir=" + os.path.join(profile_dir, "profile"), BASE + "/card/" + PROBE],
-                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                start_new_session=True)
+                                env=crew_proof_board.chrome_env(profile_dir), stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
         target = wait_for_target("/card/" + PROBE)
         if not target:
             print("PROOF FAIL: the page never loaded in the browser")

@@ -66,9 +66,11 @@ def main():
                          "workspace_kind, workspace_path, last_failure_error) values "
                          "(?,?,?,'crew-probe','ready',0,'owner',?,'scratch',?,?)",
                          (cid, "self heal %s" % cid, "Role: worker\nCoordinator: proof/x\nGoal: probe\n", now, path, err))
+            # the failed run carries its own error, as Hermes records it: from 1.0 on the respawn guard judges
+            # that text, and the card's stamp alone no longer holds the card
             conn.execute("insert into task_runs (task_id, profile, status, started_at, ended_at, outcome, summary, "
-                         "last_heartbeat_at) values (?, 'crew-worker', 'blocked', ?, ?, 'blocked', 'probe', ?)",
-                         (cid, now - 900, now - 600, now - 600))
+                         "error, last_heartbeat_at) values (?, 'crew-worker', 'blocked', ?, ?, 'blocked', 'probe', ?, ?)",
+                         (cid, now - 900, now - 600, err, now - 600))
             conn.execute("insert into task_events (task_id, run_id, kind, payload, created_at) "
                          "values (?, NULL, 'respawn_guarded', ?, ?)", (cid, json.dumps({"by": "probe"}), now))
         conn.commit()

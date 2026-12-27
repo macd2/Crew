@@ -5,7 +5,7 @@
 **You ask once. A coordinator owns the card until its proof passes.**
 
 [![Hermes plugin](https://img.shields.io/badge/Hermes-plugin-3fb950?style=flat-square)](https://github.com/NousResearch/hermes-agent)
-[![Version](https://img.shields.io/badge/version-0.11.2-3fb950?style=flat-square)](plugin.yaml)
+[![Version](https://img.shields.io/badge/version-0.11.3-3fb950?style=flat-square)](plugin.yaml)
 [![tests](https://github.com/macd2/Crew/actions/workflows/tests.yml/badge.svg)](https://github.com/macd2/Crew/actions/workflows/tests.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
@@ -33,6 +33,22 @@ hands the card to a **coordinator** that owns it until the proof command exits 0
 result back in the same chat, or one concrete question when it truly needs you.
 
 [![The crew dashboard: a card's graph with its running worker selected and the live transcript](assets/dashboard.webp)](https://crew.forgecoreai.com)
+
+## What's new in 0.11.3
+
+- **The coordinator can check finished cards again on Hermes 1.0 and later.** Hermes 1.0 moved its command-safety
+  modules, and crew's own scripts (the coordinator, `crew_card.py`) could not load them. They refused every proof
+  command, so a finished `Verify: proof` card came back as a blocked follow-up card with a question for you. Crew now
+  loads them on old and new Hermes. The check failed on the safe side: no unchecked command ran.
+- **A busy board no longer lets an unproven card close.** When another process kept the kanban board locked for more
+  than five seconds, the close rule could not read the card and let `kanban_complete` through. It now refuses the
+  call, and the agent can try again.
+- **The browser proofs run with a long temp folder.** Chrome could not start when the temp path was long, and three
+  proofs failed with "the page never loaded" although the page was fine.
+- **`crew_proofs.py --changed` works with a source install of Hermes.** Started with that install's own Python, crew's
+  git helper refused every git call, so the option ran all proofs instead of the changed ones.
+- **One more proof in the standard set.** `crew_entry_proof.py` (crew starts only on `/crew`) was held back although it
+  needs no chat; it now runs with the others.
 
 ## What's new in 0.11.2
 

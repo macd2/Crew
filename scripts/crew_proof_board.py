@@ -67,16 +67,22 @@ def chrome_scratch(prefix="crew-chrome-"):
     return tempfile.mkdtemp(prefix=prefix, dir=base)
 
 
+def chrome_env(scratch):
+    """The environment every Chrome started in a chrome_scratch folder gets. Chrome puts its ProcessSingleton socket
+    under TMPDIR, not under --user-data-dir: with a long or missing TMPDIR it exits with "Failed to create socket
+    directory" and the page never loads, so TMPDIR points at the folder already sized for the AF_UNIX limit."""
+    return dict(os.environ, TMPDIR=scratch, XDG_CACHE_HOME=os.path.join(scratch, "cache"))
+
+
 def _dom_once(chrome, url, budget_ms, width, height):
     """One headless Chrome --dump-dom run in a throwaway profile; (dom, why it is empty or '')."""
     scratch = chrome_scratch("crew-dom-")
     try:
-        env = dict(os.environ, XDG_CACHE_HOME=os.path.join(scratch, "cache"), TMPDIR=scratch)
         done = subprocess.run(
             [chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--password-store=basic",
              "--user-data-dir=" + os.path.join(scratch, "profile"), "--window-size=%d,%d" % (width, height),
              "--virtual-time-budget=%d" % budget_ms, "--dump-dom", url],
-            env=env, capture_output=True, timeout=90, stdin=subprocess.DEVNULL)
+            env=chrome_env(scratch), capture_output=True, timeout=90, stdin=subprocess.DEVNULL)
         dom = done.stdout.decode("utf-8", "replace")
         if not dom.strip():
             return "", "chrome exit %s, no output: %s" % (done.returncode, done.stderr.decode("utf-8", "replace")[-200:].strip())

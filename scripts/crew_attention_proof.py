@@ -358,7 +358,7 @@ def browser_leg():
                              "--remote-debugging-port=%d" % port, "--window-size=1400,900",
                              "--user-data-dir=" + profile_dir, URL + "/"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            start_new_session=True)
+                            start_new_session=True, env=crew_proof_board.chrome_env(chrome_log))
     try:
         target = wait_for_target(port, URL.split("//")[-1])
         if not target:
