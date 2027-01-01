@@ -318,9 +318,121 @@ class LiftAndRetryTests(CardTestCase):
         got = crew_card.lift_block(cid, body=new)
         self.assertEqual((0, "ready"), (got["rc"], got["status"]))
         self.assertEqual(new, self.task(cid).body)
-        self.assertEqual(2, self.task(cid).block_recurrences, "the counter is the kernel's, not the crew's")
+        fn = crew_card._specify_triage_fn(self.kb)
+        expected = 0 if (fn and crew_card._accepts_kwarg(fn, "allow_loop_parked")) else 2
+        self.assertEqual(expected, self.task(cid).block_recurrences, "the counter is the kernel's, not the crew's")
         self.assertEqual(1, K.events(self.conn, cid).count("specified"))
         self.assertEqual([], [c for c in self.cli.calls if "unblock" in c], "no raw unblock on a triage card")
+
+    def test_triage_exit_uses_kanban_triage_promote_when_kanban_db_omits_specify_triage_task(self):
+        import types
+
+        cid = K.add_card(self.conn, "triage")
+        new = K.BODY + "\nCoordinator fix 1: via promote module\n"
+        real_specify = crew_card._specify_triage_fn(self.kb)
+        self.assertIsNotNone(real_specify)
+        called = {}
+
+        def fake_specify(conn, task_id, *, body=None, author=None, allow_loop_parked=False):
+            called.update(task_id=task_id, body=body, author=author, allow_loop_parked=allow_loop_parked)
+            kw = {"author": author, "body": body}
+            if crew_card._accepts_kwarg(real_specify, "allow_loop_parked"):
+                kw["allow_loop_parked"] = allow_loop_parked
+            return real_specify(conn, task_id, **kw)
+
+        class KbWithoutSpecify:
+            def __getattr__(self, name):
+                if name == "specify_triage_task":
+                    raise AttributeError(name)
+                return getattr(self.kb, name)
+
+            def __init__(self, kb):
+                object.__setattr__(self, "kb", kb)
+
+        triage_pkg = types.ModuleType("hermes_cli.kanban_triage")
+        promote_mod = types.ModuleType("hermes_cli.kanban_triage.promote")
+        promote_mod.specify_triage_task = fake_specify
+        triage_pkg.promote = promote_mod
+        modules = {"hermes_cli.kanban_triage": triage_pkg, "hermes_cli.kanban_triage.promote": promote_mod}
+        with mock.patch.dict(sys.modules, modules), \
+                mock.patch.object(crew_card, "kb_conn", return_value=(KbWithoutSpecify(self.kb), self.conn)):
+            self.conn.close = lambda: None
+            try:
+                ok = crew_card.triage_exit(cid, body=new, author="crew-coordinator")
+            finally:
+                del self.conn.close
+        self.assertTrue(ok)
+        self.assertTrue(called["allow_loop_parked"])
+        self.assertEqual((cid, new, "crew-coordinator"), (called["task_id"], called["body"], called["author"]))
+        self.assertEqual(("ready", new), (self.task(cid).status, self.task(cid).body))
+
+    def test_triage_exit_falls_back_to_edit_and_unblock_when_specify_triage_task_is_absent(self):
+        cid = K.add_card(self.conn, "triage")
+        new = K.BODY + "\nCoordinator fix 1: fallback\n"
+        seen = {"unblock": [], "edit": 0, "comment": []}
+        real_edit = self.kb.edit_task
+        real_comment = self.kb.add_comment
+
+        def spy_edit(conn, task_id, **kw):
+            seen["edit"] += 1
+            return real_edit(conn, task_id, **kw)
+
+        def spy_comment(conn, task_id, author, body):
+            seen["comment"].append((task_id, author, body))
+            return real_comment(conn, task_id, author, body)
+
+        def fake_unblock(conn, task_id, *, allow_loop_parked=False):
+            seen["unblock"].append((task_id, allow_loop_parked))
+            if not allow_loop_parked:
+                return False
+            conn.execute("update tasks set status = 'ready' where id = ?", (task_id,))
+            conn.commit()
+            return True
+
+        class FallbackKb:
+            def __init__(self, kb):
+                object.__setattr__(self, "kb", kb)
+
+            def __getattr__(self, name):
+                if name == "specify_triage_task":
+                    raise AttributeError(name)
+                if name == "edit_task":
+                    return spy_edit
+                if name == "add_comment":
+                    return spy_comment
+                if name == "unblock_task":
+                    return fake_unblock
+                return getattr(self.kb, name)
+
+        with mock.patch.object(crew_card, "_specify_triage_fn", return_value=None), \
+                mock.patch.object(crew_card, "kb_conn", return_value=(FallbackKb(self.kb), self.conn)):
+            self.conn.close = lambda: None
+            try:
+                ok = crew_card.triage_exit(cid, body=new, author="crew-coordinator")
+                cid2 = K.add_card(self.conn, "triage")
+                ok2 = crew_card.triage_exit(cid2, body=None, author="crew-coordinator")
+            finally:
+                del self.conn.close
+        self.assertTrue(ok)
+        self.assertTrue(ok2)
+        self.assertEqual(1, seen["edit"])
+        self.assertEqual(1, len(seen["comment"]))
+        self.assertEqual([(cid, True), (cid2, True)], seen["unblock"])
+        self.assertEqual(("ready", new), (self.task(cid).status, self.task(cid).body))
+        self.assertEqual(("ready", K.BODY), (self.task(cid2).status, self.task(cid2).body))
+
+    def test_coordinator_retry_of_a_triage_card_lifts_it_on_the_real_board(self):
+        import crew_coordinator as cc
+
+        cid = K.add_card(self.conn, "triage")
+        card = {"id": cid, "status": "triage", "body": K.BODY}
+        dec = {"decision": "retry", "fix": "try the other endpoint", "budget": 300000}
+        ok, out = cc.apply_retry({}, card, dec, [])
+        self.assertTrue(ok, out)
+        task = self.task(cid)
+        self.assertEqual("ready", task.status)
+        self.assertIn("Coordinator fix 1: try the other endpoint", task.body)
+        self.assertIn("Budget: 300000 tokens", task.body)
 
     def test_a_triage_card_with_an_open_parent_waits_in_todo(self):
         parent = K.add_card(self.conn, "ready")
@@ -515,6 +627,55 @@ class SendToVerifierTests(CardTestCase):
         res = crew_card.send_to_verifier(self.cid, "revise")
         self.assertTrue(res["ok"], res)
         self.assertEqual(("review", crew_card.role_profile("verifier")), self.status())
+
+    def test_a_triage_card_goes_to_review_for_the_verifier_in_one_step(self):
+        cid = K.add_card(self.conn, "triage", body=self.BODY)
+        res = crew_card.send_to_verifier(cid, "revise")
+        self.assertTrue(res["ok"], res)
+        task = self.kb.get_task(self.conn, cid)
+        self.assertEqual(("review", crew_card.role_profile("verifier")), (task.status, task.assignee))
+
+    def test_lift_into_review_handles_triage_when_kanban_db_omits_specify_triage_task(self):
+        import types
+
+        cid = K.add_card(self.conn, "triage", body=self.BODY)
+        real_specify = crew_card._specify_triage_fn(self.kb)
+        called = {}
+
+        def fake_specify(conn, task_id, *, body=None, author=None, allow_loop_parked=False):
+            called.update(task_id=task_id, allow_loop_parked=allow_loop_parked)
+            kw = {"author": author}
+            if body is not None:
+                kw["body"] = body
+            if crew_card._accepts_kwarg(real_specify, "allow_loop_parked"):
+                kw["allow_loop_parked"] = allow_loop_parked
+            return real_specify(conn, task_id, **kw)
+
+        class KbWithoutSpecify:
+            def __init__(self, kb):
+                object.__setattr__(self, "kb", kb)
+
+            def __getattr__(self, name):
+                if name == "specify_triage_task":
+                    raise AttributeError(name)
+                return getattr(self.kb, name)
+
+        triage_pkg = types.ModuleType("hermes_cli.kanban_triage")
+        promote_mod = types.ModuleType("hermes_cli.kanban_triage.promote")
+        promote_mod.specify_triage_task = fake_specify
+        triage_pkg.promote = promote_mod
+        modules = {"hermes_cli.kanban_triage": triage_pkg, "hermes_cli.kanban_triage.promote": promote_mod}
+        with mock.patch.dict(sys.modules, modules), \
+                mock.patch.object(crew_card, "kb_conn", return_value=(KbWithoutSpecify(self.kb), self.conn)):
+            self.conn.close = lambda: None
+            try:
+                res = crew_card.send_to_verifier(cid, "revise")
+            finally:
+                del self.conn.close
+        self.assertTrue(res["ok"], res)
+        self.assertEqual({"task_id": cid, "allow_loop_parked": True}, called)
+        task = self.kb.get_task(self.conn, cid)
+        self.assertEqual(("review", crew_card.role_profile("verifier")), (task.status, task.assignee))
 
     def test_a_dispatcher_claim_between_the_lift_and_the_review_does_not_fail_it(self):
         real_unblock = self.kb.unblock_task

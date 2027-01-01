@@ -21,6 +21,7 @@ command the verifier can run and a token budget.
 """
 import argparse
 import glob
+import inspect
 import json
 import os
 import re
@@ -1850,6 +1851,56 @@ def decision_id(card_id, kind, db=None):
     return row[0] if row else None
 
 
+def _accepts_kwarg(fn, name):
+    """True when `fn` explicitly declares a parameter named `name` (ignores **kwargs so mocks aren't surprised)."""
+    try:
+        return name in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _specify_triage_fn(kb):
+    """Hermes 0.x keeps `specify_triage_task` on `hermes_cli.kanban_db`; Hermes 1.x moved it to
+    `hermes_cli.kanban_triage.promote` (with `allow_loop_parked`). Returns the callable or None."""
+    fn = getattr(kb, "specify_triage_task", None)
+    if fn is not None:
+        return fn
+    try:
+        from hermes_cli.kanban_triage.promote import specify_triage_task
+    except ImportError:
+        return None
+    return specify_triage_task
+
+
+def _unblock_task(kb, conn, card_id):
+    """Call `kb.unblock_task`, passing `allow_loop_parked=True` only on Hermes versions that declare it."""
+    if _accepts_kwarg(kb.unblock_task, "allow_loop_parked"):
+        return bool(kb.unblock_task(conn, card_id, allow_loop_parked=True))
+    return bool(kb.unblock_task(conn, card_id))
+
+
+def _specify_triage(kb, conn, card_id, body=None, author=None):
+    """Move a card out of `triage`, using the kernel's `specify_triage_task` when present (on `kanban_db` in 0.x
+    or `hermes_cli.kanban_triage.promote` with `allow_loop_parked=True` in 1.x), else `edit_task` + `unblock_task`."""
+    fn = _specify_triage_fn(kb)
+    if fn is not None:
+        kw = {"author": author}
+        if body is not None:
+            kw["body"] = body
+        if _accepts_kwarg(fn, "allow_loop_parked"):
+            kw["allow_loop_parked"] = True
+        return bool(fn(conn, card_id, **kw))
+    task = kb.get_task(conn, card_id)
+    if task is None or task.status != "triage":
+        return False
+    if body is not None and (body or "") != (task.body or ""):
+        if not kb.edit_task(conn, card_id, body=body):
+            return False
+        if author and author.strip() and hasattr(kb, "add_comment"):
+            kb.add_comment(conn, card_id, author.strip(), "Specified — updated body and promoted to todo.")
+    return _unblock_task(kb, conn, card_id)
+
+
 def lift_into_review(card_id, reviewer, summary):
     """A stopped card into the kernel's `review` for `reviewer` with no gap a dispatcher could claim it in: the
     kernel calls run back to back in this process (no `hermes` subprocess between them), and a card the dispatcher
@@ -1861,9 +1912,9 @@ def lift_into_review(card_id, reviewer, summary):
         if task is None:
             return False, "no such card"
         if task.status == "triage":
-            kb.specify_triage_task(conn, card_id, author=current_profile())
+            _specify_triage(kb, conn, card_id, author=current_profile())
         elif task.status == "blocked":
-            kb.unblock_task(conn, card_id)
+            _unblock_task(kb, conn, card_id)
         ok, why = kb.request_review(conn, card_id, summary=summary, reviewer=reviewer, with_reason=True)
         if not ok:
             task = kb.get_task(conn, card_id)
@@ -2313,13 +2364,14 @@ def spent_tokens(card_id):
 
 
 def triage_exit(card_id, body=None, author=None):
-    """triage -> todo (ready when no parent is open) through the kernel's own exit, `specify_triage_task`: one
-    transaction that writes `body` when given (None leaves every field alone), moves the card and records a
-    `specified` event plus an audit comment. The kernel's second same-kind block (BLOCK_RECURRENCE_LIMIT) is what
-    sends a card to triage, and its block counter is left as it is. True when the card left triage."""
+    """triage -> todo (ready when no parent is open) through the kernel's own exit, `specify_triage_task` (on
+    `hermes_cli.kanban_db` in Hermes 0.x, or `hermes_cli.kanban_triage.promote` with `allow_loop_parked=True` in
+    Hermes 1.x; falls back to `edit_task` + `unblock_task(allow_loop_parked=True)` when absent). Writes `body` when
+    given (None leaves every field alone), moves the card, and records a `specified` event plus an audit comment.
+    True when the card left triage."""
     kb, conn = kb_conn()
     try:
-        return bool(kb.specify_triage_task(conn, card_id, body=body, author=author or current_profile()))
+        return _specify_triage(kb, conn, card_id, body=body, author=author or current_profile())
     finally:
         conn.close()
 
